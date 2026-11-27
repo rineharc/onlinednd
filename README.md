@@ -5,14 +5,15 @@ holds the game state (maps and tokens). Players move their own tokens from a
 browser; the AI DM (a Hermes agent) can create maps and tokens and move
 anything.
 
-**Status:** step 1 of 4: game server (REST + WebSocket). Still to come:
-player web app, MCP endpoint for the AI DM, end-to-end test with Hermes.
+**Status:** steps 1–2 of 4 done: game server and player web app. Still to
+come: MCP endpoint for the AI DM, end-to-end test with Hermes.
 
 ## Layout
 
 ```
 packages/shared   zod schemas + types shared by server, web app and DM tools
 packages/server   Fastify server: REST API, WebSocket hub, SQLite storage
+packages/web      Player web app: React + react-konva battle map
 ```
 
 ## Running
@@ -21,12 +22,26 @@ Requires Node 26+ (uses built-in `node:sqlite` and runs TypeScript directly; no 
 
 ```sh
 npm install
-npm run dev        # restarts on file changes
+npm run dev        # server + Vite dev server; open http://localhost:5173
+npm start          # build the web app, then serve everything from :3000
 npm test
 npm run typecheck
 ```
 
-On startup the server prints the session's **DM key** and **player invite code**.
+On startup the server prints the session's **DM key**, **invite code**, a
+**player link** (`/?session=default&invite=<code>`) and a **DM view link**
+(`/?session=default&dm=<key>`). Send players the player link; they enter a
+name and join. The DM view shows hidden tokens and can drag anything. It is
+mainly for watching and debugging what the AI DM does.
+
+## Web app
+
+- Pan by dragging the background, zoom with the mouse wheel.
+- Drag your own tokens (gold ring); they snap to the grid. Moves show at once
+  and roll back with a message if the server rejects them.
+- The sidebar shows the cell under the cursor, so players can tell the DM
+  things like "I move to (5, 3)".
+- The login is kept in `localStorage`; "Leave game" clears it.
 
 | Env var      | Default       | Purpose                                        |
 |--------------|---------------|------------------------------------------------|
@@ -35,7 +50,8 @@ On startup the server prints the session's **DM key** and **player invite code**
 | `DATA_DIR`   | `./data`      | SQLite database and uploaded images            |
 | `DM_KEY`     | random        | Fix the DM key instead of generating one       |
 | `SESSION_ID` | `default`     | The game created on first start                |
-| `PUBLIC_URL` | from host/port| Used in the startup banner                     |
+| `PUBLIC_URL` | from host/port| Base URL for the links in the startup banner   |
+| `WEB_DIR`    | `packages/web/dist` | Built web app served at `/`              |
 
 ## Concepts
 

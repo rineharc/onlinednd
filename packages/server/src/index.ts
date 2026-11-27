@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { openDb } from "./db.ts";
 import { Game } from "./game.ts";
 import { buildApp } from "./app.ts";
@@ -8,6 +9,7 @@ const PORT = Number(process.env.PORT ?? 3000);
 const HOST = process.env.HOST ?? "127.0.0.1";
 const DATA_DIR = process.env.DATA_DIR ?? join(process.cwd(), "data");
 const SESSION_ID = process.env.SESSION_ID ?? "default";
+const WEB_DIR = process.env.WEB_DIR ?? fileURLToPath(new URL("../../web/dist", import.meta.url));
 const PUBLIC_URL = process.env.PUBLIC_URL ?? `http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${PORT}`;
 
 mkdirSync(DATA_DIR, { recursive: true });
@@ -18,15 +20,23 @@ const { dmKey, inviteCode } = game.ensureSession(SESSION_ID, "Default campaign",
   dmKey: process.env.DM_KEY,
 });
 
-const app = await buildApp({ game, dataDir: DATA_DIR, logger: true });
+const app = await buildApp({ game, dataDir: DATA_DIR, logger: true, webDir: WEB_DIR });
 await app.listen({ port: PORT, host: HOST });
 
+const q = (params: Record<string, string>) => new URLSearchParams(params).toString();
+const webNote = existsSync(join(WEB_DIR, "index.html"))
+  ? ""
+  : "\n  (web app not built: run `npm run build`, or use `npm run dev` and open the Vite URL)\n";
+
 console.log(`
-  onlinednd server running at ${PUBLIC_URL}
+  onlinednd server listening on ${HOST}:${PORT}
   session:     ${SESSION_ID}
   DM key:      ${dmKey}
   invite code: ${inviteCode}
-  REST:        ${PUBLIC_URL}/api/sessions/${SESSION_ID}/...
+
+  Player link: ${PUBLIC_URL}/?${q({ session: SESSION_ID, invite: inviteCode })}
+  DM view:     ${PUBLIC_URL}/?${q({ session: SESSION_ID, dm: dmKey })}
+${webNote}  REST:        ${PUBLIC_URL}/api/sessions/${SESSION_ID}/...
   WebSocket:   ${PUBLIC_URL.replace(/^http/, "ws")}/ws/sessions/${SESSION_ID}?token=<key>
 `);
 

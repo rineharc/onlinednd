@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import multipart from "@fastify/multipart";
@@ -21,6 +21,8 @@ export interface AppOptions {
   dataDir: string;
   logger?: boolean;
   maxUploadBytes?: number;
+  /** Built player web app (packages/web/dist). Served at / if it exists. */
+  webDir?: string;
 }
 
 export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
@@ -50,6 +52,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     limits: { fileSize: opts.maxUploadBytes ?? 20 * 1024 * 1024, files: 1 },
   });
   await app.register(fastifyStatic, { root: uploadsDir, prefix: "/uploads/" });
+
+  if (opts.webDir && existsSync(join(opts.webDir, "index.html"))) {
+    await app.register(fastifyStatic, {
+      root: resolve(opts.webDir),
+      prefix: "/",
+      decorateReply: false,
+    });
+  }
 
   registerApi(app, opts.game, uploadsDir);
   registerWs(app, opts.game);
