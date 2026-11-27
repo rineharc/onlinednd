@@ -1,0 +1,37 @@
+import { join } from "node:path";
+import { mkdirSync } from "node:fs";
+import { openDb } from "./db.ts";
+import { Game } from "./game.ts";
+import { buildApp } from "./app.ts";
+
+const PORT = Number(process.env.PORT ?? 3000);
+const HOST = process.env.HOST ?? "127.0.0.1";
+const DATA_DIR = process.env.DATA_DIR ?? join(process.cwd(), "data");
+const SESSION_ID = process.env.SESSION_ID ?? "default";
+const PUBLIC_URL = process.env.PUBLIC_URL ?? `http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${PORT}`;
+
+mkdirSync(DATA_DIR, { recursive: true });
+const game = new Game(openDb(join(DATA_DIR, "game.db")));
+
+// Proof of concept: one game, created on first start.
+const { dmKey, inviteCode } = game.ensureSession(SESSION_ID, "Default campaign", {
+  dmKey: process.env.DM_KEY,
+});
+
+const app = await buildApp({ game, dataDir: DATA_DIR, logger: true });
+await app.listen({ port: PORT, host: HOST });
+
+console.log(`
+  onlinednd server running at ${PUBLIC_URL}
+  session:     ${SESSION_ID}
+  DM key:      ${dmKey}
+  invite code: ${inviteCode}
+  REST:        ${PUBLIC_URL}/api/sessions/${SESSION_ID}/...
+  WebSocket:   ${PUBLIC_URL.replace(/^http/, "ws")}/ws/sessions/${SESSION_ID}?token=<key>
+`);
+
+for (const sig of ["SIGINT", "SIGTERM"] as const) {
+  process.once(sig, () => {
+    void app.close().then(() => process.exit(0));
+  });
+}

@@ -1,0 +1,21 @@
+{
+  "name": "onlinednd",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "dev": "npm run dev -w @onlinednd/server",
+    "start": "npm run start -w @onlinednd/server",
+    "test": "npm test --workspaces --if-present",
+    "typecheck": "tsc -p packages/shared && tsc -p packages/server"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}

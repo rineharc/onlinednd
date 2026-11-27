@@ -1,1 +1,101 @@
 # onlinednd
+
+A battle-map server for D&D campaigns run by an AI dungeon master. The server
+holds the game state (maps and tokens). Players move their own tokens from a
+browser; the AI DM (a Hermes agent) can create maps and tokens and move
+anything.
+
+**Status:** step 1 of 4: game server (REST + WebSocket). Still to come:
+player web app, MCP endpoint for the AI DM, end-to-end test with Hermes.
+
+## Layout
+
+```
+packages/shared   zod schemas + types shared by server, web app and DM tools
+packages/server   Fastify server: REST API, WebSocket hub, SQLite storage
+```
+
+## Running
+
+Requires Node 26+ (uses built-in `node:sqlite` and runs TypeScript directly; no build step).
+
+```sh
+npm install
+npm run dev        # restarts on file changes
+npm test
+npm run typecheck
+```
+
+On startup the server prints the session's **DM key** and **player invite code**.
+
+| Env var      | Default       | Purpose                                        |
+|--------------|---------------|------------------------------------------------|
+| `PORT`       | `3000`        |                                                |
+| `HOST`       | `127.0.0.1`   | Use `0.0.0.0` to allow other machines to join  |
+| `DATA_DIR`   | `./data`      | SQLite database and uploaded images            |
+| `DM_KEY`     | random        | Fix the DM key instead of generating one       |
+| `SESSION_ID` | `default`     | The game created on first start                |
+| `PUBLIC_URL` | from host/port| Used in the startup banner                     |
+
+## Concepts
+
+- **Session** = one game. Everything is scoped by session ID in the URL. The
+  proof of concept creates a single `default` session.
+- **Positions are grid cells**, 0-indexed, `x` = column, `y` = row. A token's
+  `size` is its footprint in cells (1 = medium, 2 = large, …).
+- **Permissions:** the DM can do anything. A player can only move tokens they
+  own that are visible and on the active map. Players never see hidden tokens.
+- **Event log:** every change is recorded with who made it. The AI DM reads it
+  to learn what players did.
+
+## Auth
+
+Send `Authorization: Bearer <credential>`, where the credential is the DM key
+or a player's `authToken` (from joining). WebSockets take it as `?token=`.
+
+## REST API
+
+All paths are under `/api/sessions/:sid`.
+
+| Method | Path                     | Who    | Body / query                                                                 |
+|--------|--------------------------|--------|-------------------------------------------------------------------------------|
+| POST   | `/join`                  | anyone | `{name, inviteCode}` → `{player, authToken}`                                  |
+| GET    | `/state`                 | any    | Active map + visible tokens + players                                        |
+| PUT    | `/tokens/:tid/position`  | any    | `{x, y}`                                                                      |
+| GET    | `/players`               | any    |                                                                               |
+| GET    | `/maps`                  | DM     |                                                                               |
+| POST   | `/maps`                  | DM     | `{name, gridWidth, gridHeight, imageUrl?, cellPx?, offsetX?, offsetY?}`       |
+| GET    | `/maps/:mid`             | DM     | Map with all its tokens                                                      |
+| PUT    | `/active-map`            | DM     | `{mapId}` (or `null`)                                                         |
+| GET    | `/tokens?mapId=`         | DM     |                                                                               |
+| POST   | `/tokens`                | DM     | `{mapId, name, x, y, size?, color?, imageUrl?, ownerPlayerId?, hidden?}`      |
+| PATCH  | `/tokens/:tid`           | DM     | Any of `name, x, y, size, color, imageUrl, ownerPlayerId, hidden`             |
+| DELETE | `/tokens/:tid`           | DM     |                                                                               |
+| GET    | `/events`                | DM     | `?since=<seq>&excludeDm=true&wait=<seconds ≤50>` → `{events, cursor}`         |
+| POST   | `/uploads`               | DM     | multipart image (≤20 MB) → `{url}`, served from `/uploads/…`                 |
+
+`GET /events?wait=30` is a long poll: it returns as soon as a matching event
+exists, or an empty list after 30 seconds. With `excludeDm=true` the DM's own
+actions neither appear nor wake the request.
+
+Example:
+
+```sh
+KEY=...; S=http://localhost:3000/api/sessions/default
+curl -s -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+  -d '{"name":"Goblin cave","gridWidth":20,"gridHeight":15}' $S/maps
+```
+
+## WebSocket
+
+`ws://host/ws/sessions/:sid?token=<credential>`
+
+Server → client: `snapshot` (on connect and when the active map changes),
+`token_upsert`, `token_removed`, `player_joined`, `move_rejected`, `error`, `pong`.
+
+Client → server: `{type:"move_token", tokenId, x, y, requestId?}`, `{type:"ping"}`.
+
+A successful move arrives as a `token_upsert` for every client, including the
+mover. A failed move gets `move_rejected` with the token's real position, so
+the client can put it back. Bad credentials close the socket with code 4001.
+See `packages/shared/src/index.ts` for the exact message types.

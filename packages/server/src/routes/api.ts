@@ -1,0 +1,163 @@
+import { createWriteStream } from "node:fs";
+import { unlink } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
+import {
+  CreateMapInput,
+  CreateTokenInput,
+  JoinInput,
+  SetActiveMapInput,
+  UpdateTokenInput,
+  type Viewer,
+} from "@onlinednd/shared";
+import { GameError, type Game } from "../game.ts";
+
+type SessionParams = { sid: string };
+type TokenParams = { sid: string; tid: string };
+type MapParams = { sid: string; mid: string };
+
+const Position = z.object({ x: z.number().int().min(0), y: z.number().int().min(0) });
+
+const EventsQuery = z.object({
+  since: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+  excludeDm: z
+    .enum(["true", "false", "1", "0"])
+    .default("false")
+    .transform((v) => v === "true" || v === "1"),
+  /** Seconds to wait for a new event before returning an empty list. */
+  wait: z.coerce.number().min(0).max(50).default(0),
+});
+
+const IMAGE_TYPES: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "image/svg+xml": "svg",
+};
+
+export function bearer(req: FastifyRequest): string | undefined {
+  const h = req.headers.authorization;
+  return h?.startsWith("Bearer ") ? h.slice(7).trim() : undefined;
+}
+
+export function registerApi(app: FastifyInstance, game: Game, uploadsDir: string): void {
+  const viewer = (req: FastifyRequest<{ Params: SessionParams }>): Viewer =>
+    game.authenticate(req.params.sid, bearer(req));
+
+  const dm = (req: FastifyRequest<{ Params: SessionParams }>): void => {
+    if (viewer(req).kind !== "dm") throw new GameError("forbidden", "DM only");
+  };
+
+  app.get("/api/health", async () => ({ ok: true }));
+
+  // --- Players --------------------------------------------------------------
+
+  app.post<{ Params: SessionParams }>("/api/sessions/:sid/join", async (req, reply) => {
+    const input = JoinInput.parse(req.body);
+    const result = game.join(req.params.sid, input.name, input.inviteCode);
+    return reply.code(201).send(result);
+  });
+
+  app.get<{ Params: SessionParams }>("/api/sessions/:sid/players", async (req) => {
+    viewer(req);
+    return game.listPlayers(req.params.sid);
+  });
+
+  // --- Board state (DM or player) --------------------------------------------
+
+  app.get<{ Params: SessionParams }>("/api/sessions/:sid/state", async (req) => {
+    return game.snapshot(req.params.sid, viewer(req));
+  });
+
+  app.put<{ Params: TokenParams }>("/api/sessions/:sid/tokens/:tid/position", async (req) => {
+    const { x, y } = Position.parse(req.body);
+    return game.moveToken(req.params.sid, viewer(req), req.params.tid, x, y);
+  });
+
+  // --- Maps (DM) ------------------------------------------------------------
+
+  app.get<{ Params: SessionParams }>("/api/sessions/:sid/maps", async (req) => {
+    dm(req);
+    return game.listMaps(req.params.sid);
+  });
+
+  app.post<{ Params: SessionParams }>("/api/sessions/:sid/maps", async (req, reply) => {
+    dm(req);
+    const map = game.createMap(req.params.sid, CreateMapInput.parse(req.body));
+    return reply.code(201).send(map);
+  });
+
+  app.get<{ Params: MapParams }>("/api/sessions/:sid/maps/:mid", async (req) => {
+    dm(req);
+    const map = game.getMap(req.params.sid, req.params.mid);
+    return { ...map, tokens: game.listTokens(req.params.sid, map.id) };
+  });
+
+  app.put<{ Params: SessionParams }>("/api/sessions/:sid/active-map", async (req) => {
+    dm(req);
+    const { mapId } = SetActiveMapInput.parse(req.body);
+    return game.setActiveMap(req.params.sid, mapId);
+  });
+
+  // --- Tokens (DM) ----------------------------------------------------------
+
+  app.get<{ Params: SessionParams; Querystring: { mapId?: string } }>(
+    "/api/sessions/:sid/tokens",
+    async (req) => {
+      dm(req);
+      return game.listTokens(req.params.sid, req.query.mapId);
+    },
+  );
+
+  app.post<{ Params: SessionParams }>("/api/sessions/:sid/tokens", async (req, reply) => {
+    dm(req);
+    const token = game.createToken(req.params.sid, CreateTokenInput.parse(req.body));
+    return reply.code(201).send(token);
+  });
+
+  app.patch<{ Params: TokenParams }>("/api/sessions/:sid/tokens/:tid", async (req) => {
+    dm(req);
+    return game.updateToken(req.params.sid, req.params.tid, UpdateTokenInput.parse(req.body));
+  });
+
+  app.delete<{ Params: TokenParams }>("/api/sessions/:sid/tokens/:tid", async (req, reply) => {
+    dm(req);
+    game.removeToken(req.params.sid, req.params.tid);
+    return reply.code(204).send();
+  });
+
+  // --- Event log (DM) -------------------------------------------------------
+
+  app.get<{ Params: SessionParams }>("/api/sessions/:sid/events", async (req) => {
+    dm(req);
+    const q = EventsQuery.parse(req.query);
+    const abort = new AbortController();
+    req.raw.once("close", () => abort.abort());
+    const events = await game.waitForEvents(req.params.sid, q, q.wait * 1000, abort.signal);
+    const cursor = events.at(-1)?.seq ?? Math.max(q.since, 0);
+    return { events, cursor };
+  });
+
+  // --- Uploads (DM) ---------------------------------------------------------
+
+  app.post<{ Params: SessionParams }>("/api/sessions/:sid/uploads", async (req, reply) => {
+    dm(req);
+    const file = await req.file();
+    if (!file) throw new GameError("invalid", "no file uploaded");
+    const ext = IMAGE_TYPES[file.mimetype];
+    if (!ext) throw new GameError("invalid", `unsupported image type ${file.mimetype}`);
+    const name = `${randomBytes(8).toString("hex")}.${ext}`;
+    const path = join(uploadsDir, name);
+    await pipeline(file.file, createWriteStream(path));
+    if (file.file.truncated) {
+      await unlink(path);
+      throw new GameError("invalid", "file too large");
+    }
+    return reply.code(201).send({ url: `/uploads/${name}` });
+  });
+}
