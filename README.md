@@ -34,6 +34,37 @@ On startup the server prints the session's **DM key**, **invite code**, a
 name and join. The DM view shows hidden tokens and can drag anything. It is
 mainly for watching and debugging what the AI DM does.
 
+## Docker
+
+```sh
+docker compose up --build
+docker compose logs server   # shows the DM key, invite code and links
+```
+
+Then open the player link (http://localhost:8080/?session=default&invite=…).
+The DM key defaults to `dev-dm-key`; set `DM_KEY` in your shell or a `.env`
+file to change it. Game data is kept in the `server-data` volume
+(`docker compose down -v` wipes it).
+
+| Image    | Dockerfile                  | Port | What it does                                              |
+|----------|-----------------------------|------|-----------------------------------------------------------|
+| `server` | `docker/server.Dockerfile`  | 3000 | API, WebSocket, SQLite + uploads in `/data`                |
+| `web`    | `docker/web.Dockerfile`     | 8080 | nginx: serves the app, forwards `/api`, `/ws`, `/uploads` to `SERVER_URL` |
+
+Both run as non-root and have health checks (`/api/health`, `/healthz`).
+Port 3000 is also published so an AI DM on the host can call the API directly.
+
+### Notes for Kubernetes
+
+- **The server must run as a single replica.** State is in SQLite and live
+  updates go through an in-process event bus. Use a PersistentVolumeClaim for
+  `/data` and `strategy: Recreate` so two pods never share the database.
+- The web pods are stateless and can scale freely.
+- Put `DM_KEY` in a Secret, and set `PUBLIC_URL` to the public address.
+- Either keep nginx forwarding (point `SERVER_URL` at the server Service), or
+  route `/api`, `/ws` and `/uploads` to the server in the Ingress. Raise the
+  Ingress read timeout above 60 s for WebSockets and the 50 s event long-poll.
+
 ## Web app
 
 - Pan by dragging the background, zoom with the mouse wheel.

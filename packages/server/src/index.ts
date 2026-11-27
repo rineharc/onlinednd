@@ -26,7 +26,7 @@ await app.listen({ port: PORT, host: HOST });
 const q = (params: Record<string, string>) => new URLSearchParams(params).toString();
 const webNote = existsSync(join(WEB_DIR, "index.html"))
   ? ""
-  : "\n  (web app not built: run `npm run build`, or use `npm run dev` and open the Vite URL)\n";
+  : "\n  (web app not served by this process: build it with `npm run build`, use\n   `npm run dev`, or run the separate web container)\n";
 
 console.log(`
   onlinednd server listening on ${HOST}:${PORT}
