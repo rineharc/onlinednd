@@ -84,6 +84,12 @@ export const MIGRATIONS: string[] = [
   UPDATE events SET actor_id = json_extract(actor, '$.playerId') WHERE actor_kind = 'player';
   CREATE INDEX events_session_actor ON events(session_id, actor_id);
   `,
+
+  // 3: each DM's read position in the event log, so an agent can ask for
+  //    "what happened since I last looked" without tracking a cursor itself.
+  `
+  ALTER TABLE dms ADD COLUMN event_cursor INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 /** Opens the database and applies any pending migrations. Use ":memory:" for tests. */

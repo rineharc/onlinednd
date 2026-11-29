@@ -38,7 +38,12 @@ function messageFor(
       return { type: "player_joined", player: e.player };
     case "active_map_changed":
       return game.snapshot(client.sessionId, client.viewer);
+    case "map_updated":
+      // A change to the map on screen (e.g. grid alignment) redraws everything.
+      return e.map.id === activeMapId ? game.snapshot(client.sessionId, client.viewer) : null;
     case "map_created":
+    case "map_deleted":
+      // Deleting the active map also records active_map_changed.
       return null;
     case "token_added":
     case "token_moved":

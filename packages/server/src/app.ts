@@ -8,6 +8,7 @@ import { ZodError } from "zod";
 import { GameError, type Game } from "./game.ts";
 import { registerApi } from "./routes/api.ts";
 import { registerWs } from "./routes/ws.ts";
+import { registerMcp } from "./routes/mcp.ts";
 
 const STATUS: Record<GameError["code"], number> = {
   invalid: 400,
@@ -21,6 +22,8 @@ export interface AppOptions {
   dataDir: string;
   logger?: boolean;
   maxUploadBytes?: number;
+  /** Base URL players use, for invite links. */
+  publicUrl?: string;
   /** Built player web app (packages/web/dist). Served at / if it exists. */
   webDir?: string;
 }
@@ -61,7 +64,15 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
   }
 
-  registerApi(app, opts.game, uploadsDir);
+  const publicUrl = (opts.publicUrl ?? "").replace(/\/$/, "");
+  const inviteInfo = (sessionId: string) => {
+    const inviteCode = opts.game.inviteCode(sessionId);
+    const query = new URLSearchParams({ session: sessionId, invite: inviteCode });
+    return { inviteCode, url: `${publicUrl}/?${query}` };
+  };
+
+  registerApi(app, opts.game, uploadsDir, inviteInfo);
+  registerMcp(app, opts.game, inviteInfo);
   registerWs(app, opts.game);
   return app;
 }

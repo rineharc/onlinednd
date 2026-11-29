@@ -10,6 +10,7 @@ import {
   CreateTokenInput,
   JoinInput,
   SetActiveMapInput,
+  UpdateMapInput,
   UpdateTokenInput,
   type DmViewer,
   type Viewer,
@@ -50,7 +51,12 @@ export function bearer(req: FastifyRequest): string | undefined {
   return h?.startsWith("Bearer ") ? h.slice(7).trim() : undefined;
 }
 
-export function registerApi(app: FastifyInstance, game: Game, uploadsDir: string): void {
+export function registerApi(
+  app: FastifyInstance,
+  game: Game,
+  uploadsDir: string,
+  inviteInfo: (sessionId: string) => { inviteCode: string; url: string },
+): void {
   const viewer = (req: FastifyRequest<{ Params: SessionParams }>): Viewer =>
     game.authenticate(req.params.sid, bearer(req));
 
@@ -73,6 +79,11 @@ export function registerApi(app: FastifyInstance, game: Game, uploadsDir: string
   app.get<{ Params: SessionParams }>("/api/sessions/:sid/players", async (req) => {
     viewer(req);
     return game.listPlayers(req.params.sid);
+  });
+
+  app.get<{ Params: SessionParams }>("/api/sessions/:sid/invite", async (req) => {
+    dm(req);
+    return inviteInfo(req.params.sid);
   });
 
   // --- Board state (DM or player) --------------------------------------------
@@ -102,6 +113,16 @@ export function registerApi(app: FastifyInstance, game: Game, uploadsDir: string
     dm(req);
     const map = game.getMap(req.params.sid, req.params.mid);
     return { ...map, tokens: game.listTokens(req.params.sid, map.id) };
+  });
+
+  app.patch<{ Params: MapParams }>("/api/sessions/:sid/maps/:mid", async (req) => {
+    const by = dm(req);
+    return game.updateMap(req.params.sid, by, req.params.mid, UpdateMapInput.parse(req.body));
+  });
+
+  app.delete<{ Params: MapParams }>("/api/sessions/:sid/maps/:mid", async (req, reply) => {
+    game.deleteMap(req.params.sid, dm(req), req.params.mid);
+    return reply.code(204).send();
   });
 
   app.put<{ Params: SessionParams }>("/api/sessions/:sid/active-map", async (req) => {

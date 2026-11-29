@@ -22,7 +22,13 @@ const { inviteCode } = game.ensureSession(SESSION_ID, "Default campaign");
 const human = game.ensureDm(SESSION_ID, "Human DM", process.env.DM_KEY || undefined);
 const ai = game.ensureDm(SESSION_ID, "AI DM", process.env.AI_DM_KEY || undefined);
 
-const app = await buildApp({ game, dataDir: DATA_DIR, logger: true, webDir: WEB_DIR });
+const app = await buildApp({
+  game,
+  dataDir: DATA_DIR,
+  logger: true,
+  webDir: WEB_DIR,
+  publicUrl: PUBLIC_URL,
+});
 await app.listen({ port: PORT, host: HOST });
 
 const q = (params: Record<string, string>) => new URLSearchParams(params).toString();
@@ -39,7 +45,8 @@ console.log(`
 
   Player link:  ${PUBLIC_URL}/?${q({ session: SESSION_ID, invite: inviteCode })}
   DM view:      ${PUBLIC_URL}/?${q({ session: SESSION_ID, dm: human.key })}
-${webNote}  REST:         ${PUBLIC_URL}/api/sessions/${SESSION_ID}/...
+${webNote}  MCP (AI DM):  ${PUBLIC_URL}/mcp/sessions/${SESSION_ID}  (Authorization: Bearer <AI DM key>)
+  REST:         ${PUBLIC_URL}/api/sessions/${SESSION_ID}/...
   WebSocket:    ${PUBLIC_URL.replace(/^http/, "ws")}/ws/sessions/${SESSION_ID}?token=<key>
 `);
 

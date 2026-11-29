@@ -90,6 +90,19 @@ export const CreateMapInput = z.object({
 });
 export type CreateMapInput = z.infer<typeof CreateMapInput>;
 
+export const UpdateMapInput = z
+  .object({
+    name: Name,
+    imageUrl: ImageUrl,
+    gridWidth: z.number().int().min(1).max(200),
+    gridHeight: z.number().int().min(1).max(200),
+    cellPx: z.number().int().min(8).max(512),
+    offsetX: z.number().int().min(0),
+    offsetY: z.number().int().min(0),
+  })
+  .partial();
+export type UpdateMapInput = z.infer<typeof UpdateMapInput>;
+
 export const SetActiveMapInput = z.object({ mapId: Id.nullable() });
 
 export const CreateTokenInput = z.object({
@@ -139,6 +152,8 @@ export type Actor =
 export type GameEventData =
   | { type: "player_joined"; player: Player }
   | { type: "map_created"; map: GameMap }
+  | { type: "map_updated"; map: GameMap; changed: string[] }
+  | { type: "map_deleted"; map: GameMap }
   | { type: "active_map_changed"; mapId: string | null }
   | { type: "token_added"; token: Token }
   | {

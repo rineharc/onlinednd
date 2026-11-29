@@ -146,3 +146,16 @@ test("changing the active map sends everyone a new snapshot", async () => {
   assert.equal(snap.map?.name, "Town");
   assert.equal(snap.tokens.length, 0);
 });
+
+test("editing the active map sends a new snapshot; deleting it clears the board", async () => {
+  const ann = await ctx.join("Ann");
+  const { mapId } = await board(ann.id);
+  const a = connect(ann.token);
+  await a.next("snapshot");
+  await ctx.call("PATCH", `/maps/${mapId}`, { body: { cellPx: 90 } });
+  assert.equal((await a.next("snapshot")).map?.cellPx, 90);
+  await ctx.call("DELETE", `/maps/${mapId}`);
+  const snap = await a.next("snapshot");
+  assert.equal(snap.map, null);
+  assert.equal(snap.tokens.length, 0);
+});

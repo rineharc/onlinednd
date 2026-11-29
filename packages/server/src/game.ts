@@ -14,6 +14,7 @@ import type {
   ServerMessage,
   Session,
   Token,
+  UpdateMapInput,
   UpdateTokenInput,
   Viewer,
 } from "@onlinednd/shared";
@@ -199,6 +200,26 @@ export class Game {
     ).map(toDm);
   }
 
+  inviteCode(sessionId: string): string {
+    const row = this.db.prepare("SELECT invite_code FROM sessions WHERE id = ?").get(sessionId) as
+      | Row
+      | undefined;
+    if (!row) throw new GameError("not_found", `session ${sessionId} not found`);
+    return row.invite_code as string;
+  }
+
+  /** The DM's saved read position in the event log. */
+  dmCursor(dmId: string): number {
+    const row = this.db.prepare("SELECT event_cursor FROM dms WHERE id = ?").get(dmId) as
+      | Row
+      | undefined;
+    return row ? Number(row.event_cursor) : 0;
+  }
+
+  setDmCursor(dmId: string, seq: number): void {
+    this.db.prepare("UPDATE dms SET event_cursor = ? WHERE id = ?").run(seq, dmId);
+  }
+
   getSession(sessionId: string): Session {
     const row = this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(sessionId) as
       | Row
@@ -309,6 +330,65 @@ export class Game {
       this.record(sessionId, actorOf(by), { type: "active_map_changed", mapId });
     });
     return { ...session, activeMapId: mapId };
+  }
+
+  /**
+   * Changes a map's name, image or grid. Shrinking the grid is refused if a
+   * token would end up outside it.
+   */
+  updateMap(sessionId: string, by: DmViewer, mapId: string, input: UpdateMapInput): GameMap {
+    const map = this.getMap(sessionId, mapId);
+    const changed = (Object.keys(input) as (keyof UpdateMapInput)[]).filter(
+      (k) => input[k] !== undefined && input[k] !== map[k],
+    );
+    if (changed.length === 0) return map;
+    const next: GameMap = { ...map };
+    for (const k of changed) (next as Record<string, unknown>)[k] = input[k];
+    if (changed.includes("gridWidth") || changed.includes("gridHeight")) {
+      const outside = this.listTokens(sessionId, mapId).filter(
+        (t) => t.x + t.size > next.gridWidth || t.y + t.size > next.gridHeight,
+      );
+      if (outside.length > 0) {
+        throw new GameError(
+          "invalid",
+          `grid ${next.gridWidth}x${next.gridHeight} would leave tokens outside it: ` +
+            outside.map((t) => `${t.name} (${t.id}) at (${t.x},${t.y})`).join(", "),
+        );
+      }
+    }
+    this.mutate(() => {
+      this.db
+        .prepare(
+          `UPDATE maps SET name = ?, image_url = ?, grid_width = ?, grid_height = ?,
+             cell_px = ?, offset_x = ?, offset_y = ? WHERE id = ?`,
+        )
+        .run(
+          next.name,
+          next.imageUrl,
+          next.gridWidth,
+          next.gridHeight,
+          next.cellPx,
+          next.offsetX,
+          next.offsetY,
+          mapId,
+        );
+      this.record(sessionId, actorOf(by), { type: "map_updated", map: next, changed });
+    });
+    return next;
+  }
+
+  /** Deletes a map and its tokens. If it was the active map, no map is active afterwards. */
+  deleteMap(sessionId: string, by: DmViewer, mapId: string): void {
+    const map = this.getMap(sessionId, mapId);
+    const wasActive = this.getSession(sessionId).activeMapId === mapId;
+    this.mutate(() => {
+      if (wasActive) {
+        this.db.prepare("UPDATE sessions SET active_map_id = NULL WHERE id = ?").run(sessionId);
+        this.record(sessionId, actorOf(by), { type: "active_map_changed", mapId: null });
+      }
+      this.db.prepare("DELETE FROM maps WHERE id = ?").run(mapId);
+      this.record(sessionId, actorOf(by), { type: "map_deleted", map });
+    });
   }
 
   // -------------------------------------------------------------------------
