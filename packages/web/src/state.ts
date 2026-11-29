@@ -1,4 +1,4 @@
-import type { GameMap, Player, ServerMessage, Session, Token, Viewer } from "@onlinednd/shared";
+import type { GameEvent, GameMap, Player, ServerMessage, Session, Token, Viewer } from "@onlinednd/shared";
 
 export type ConnStatus = "connecting" | "open" | "reconnecting" | "closed";
 
@@ -13,6 +13,8 @@ export interface GameState {
   players: Player[];
   /** Moves sent but not yet confirmed: requestId → tokenId. */
   pending: Record<string, string>;
+  /** DM only: live game events (newest last), for the activity feed and previews. */
+  events: GameEvent[];
   /** Most recent message to show the user, e.g. why a move was rejected. */
   notice: { id: number; text: string } | null;
 }
@@ -26,13 +28,18 @@ export const initialState: GameState = {
   tokens: {},
   players: [],
   pending: {},
+  events: [],
   notice: null,
 };
+
+/** How many live events to keep in memory. */
+const MAX_EVENTS = 300;
 
 export type Action =
   | { type: "server"; msg: ServerMessage }
   | { type: "status"; status: ConnStatus; fatal?: string }
-  | { type: "local_move"; requestId: string; tokenId: string; x: number; y: number };
+  | { type: "local_move"; requestId: string; tokenId: string; x: number; y: number }
+  | { type: "notice"; text: string };
 
 let noticeSeq = 0;
 const notice = (text: string) => ({ id: ++noticeSeq, text });
@@ -56,6 +63,9 @@ export function reduce(state: GameState, action: Action): GameState {
         pending: { ...state.pending, [action.requestId]: token.id },
       };
     }
+
+    case "notice":
+      return { ...state, notice: notice(action.text) };
 
     case "server":
       return applyServer(state, action.msg);
@@ -100,6 +110,9 @@ function applyServer(state: GameState, msg: ServerMessage): GameState {
       if (msg.requestId) delete pending[msg.requestId];
       return { ...state, tokens, pending, notice: notice(`Move rejected: ${msg.reason}`) };
     }
+
+    case "event":
+      return { ...state, events: [...state.events, msg.event].slice(-MAX_EVENTS) };
 
     case "error":
       return { ...state, notice: notice(msg.message) };

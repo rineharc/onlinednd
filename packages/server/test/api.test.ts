@@ -267,3 +267,11 @@ test("the DM can edit and delete maps and read the invite link", async () => {
   const types = (await ctx.call("GET", "/events")).body.events.map((e: any) => e.type);
   assert.deepEqual(types.slice(-3), ["player_joined", "active_map_changed", "map_deleted"]);
 });
+
+test("tail returns the most recent events", async () => {
+  for (let i = 0; i < 5; i++) {
+    await ctx.call("POST", "/maps", { body: { name: `M${i}`, gridWidth: 3, gridHeight: 3 } });
+  }
+  const res = await ctx.call("GET", "/events?tail=2");
+  assert.deepEqual(res.body.events.map((e: any) => e.map.name), ["M3", "M4"]);
+});

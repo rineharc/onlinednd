@@ -323,11 +323,11 @@ export class Game {
 
   setActiveMap(sessionId: string, by: DmViewer, mapId: string | null): Session {
     const session = this.getSession(sessionId);
-    if (mapId !== null) this.getMap(sessionId, mapId);
+    const mapName = mapId !== null ? this.getMap(sessionId, mapId).name : null;
     if (session.activeMapId === mapId) return session;
     this.mutate(() => {
       this.db.prepare("UPDATE sessions SET active_map_id = ? WHERE id = ?").run(mapId, sessionId);
-      this.record(sessionId, actorOf(by), { type: "active_map_changed", mapId });
+      this.record(sessionId, actorOf(by), { type: "active_map_changed", mapId, mapName });
     });
     return { ...session, activeMapId: mapId };
   }
@@ -565,6 +565,15 @@ export class Game {
     }
     const sql = `SELECT * FROM events WHERE ${where.join(" AND ")} ORDER BY seq LIMIT ?`;
     return (this.db.prepare(sql).all(...params, limit) as Row[]).map(toEvent);
+  }
+
+  /** The most recent events, oldest first. */
+  recentEvents(sessionId: string, count: number): GameEvent[] {
+    const n = Math.min(Math.max(count, 1), 500);
+    const rows = this.db
+      .prepare("SELECT * FROM events WHERE session_id = ? ORDER BY seq DESC LIMIT ?")
+      .all(sessionId, n) as Row[];
+    return rows.reverse().map(toEvent);
   }
 
   /** Latest event seq for the session (0 if none). Use as a starting cursor. */

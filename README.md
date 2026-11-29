@@ -5,8 +5,8 @@ holds the game state (maps and tokens). Players move their own tokens from a
 browser; the AI DM (a Hermes agent) can create maps and tokens and move
 anything.
 
-**Status:** game server, player web app and MCP endpoint for the AI DM are
-done. Next: DM tools in the web app for a human DM.
+**Status:** proof of concept complete: game server, player web app, MCP
+endpoint for the AI DM, and DM tools in the web app for a human DM.
 
 ## Layout
 
@@ -31,7 +31,8 @@ npm run typecheck
 On startup the server prints the **human and AI DM keys**, the **invite
 code**, a **player link** (`/?session=default&invite=<code>`) and a **DM view
 link** (`/?session=default&dm=<key>`). Send players the player link; they
-enter a name and join. The DM view shows hidden tokens and can drag anything.
+enter a name and join. The DM view link opens the web app as the human DM, with the
+DM tools described below.
 
 ## AI DM (Hermes) via MCP
 
@@ -118,6 +119,23 @@ Port 3000 is also published so an AI DM on the host can call the API directly.
 - The sidebar shows the cell under the cursor, so players can tell the DM
   things like "I move to (5, 3)".
 - The login is kept in `localStorage`; "Leave game" clears it.
+
+### DM tools (human DM)
+
+Logging in with a DM key adds a DM panel (loaded only for DMs). It can do
+everything the AI DM's MCP tools can, through the same server code:
+
+- **Tokens:** fill in a token (name, size, colour, image, controlling player,
+  hidden) and click the map to place it; click again to place more, numbered
+  "Goblin 2", "Goblin 3"… Click a token on the map or in the list to select
+  it, then hide/reveal, edit or remove it. DMs can drag any token.
+- **Maps:** create maps (upload or link an image, set the grid, or "fit
+  columns and rows to image"), edit, delete, and choose which map players see.
+  **Preview** opens any map on your own screen only, so you can set it up
+  before showing it; changes from the AI DM appear on it live.
+- **Players:** invite link with a copy button, and who controls which token.
+- **Log:** live feed of everything players and DMs (including the AI) do,
+  in the same wording the AI DM reads.
 
 | Env var      | Default       | Purpose                                        |
 |--------------|---------------|------------------------------------------------|

@@ -4,6 +4,9 @@
  * return these.
  */
 import type { GameEvent, GameMap, Player, Token } from "@onlinednd/shared";
+import { describeEvent, describeMap } from "@onlinednd/shared/describe";
+
+export { describeEvent, describeMap };
 
 export const COORDS_NOTE =
   "Coordinates are (x, y) grid cells: x = column from the left, y = row from the top, both starting at 0. " +
@@ -16,11 +19,6 @@ export const MAX_ASCII_CELLS = 60;
 const LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
 const pos = (x: number, y: number) => `(${x}, ${y})`;
-
-export function describeMap(map: GameMap): string {
-  return `"${map.name}" (${map.id}): ${map.gridWidth} columns × ${map.gridHeight} rows` +
-    (map.imageUrl ? `, image ${map.imageUrl}` : ", plain grid (no image)");
-}
 
 export function describeToken(t: Token, players: Map<string, Player>): string {
   const owner = t.ownerPlayerId
@@ -107,49 +105,6 @@ export function describeBoard(view: BoardView, includeGrid: boolean): string {
     out.push(`Other maps: ${view.otherMaps.map((m) => `"${m.name}" (${m.id})`).join(", ")}`);
   }
   return out.join("\n");
-}
-
-function who(e: GameEvent): string {
-  switch (e.actor.kind) {
-    case "dm":
-      return `${e.actor.name} (DM)`;
-    case "player":
-      return `${e.actor.name} (player)`;
-    case "system":
-      return "system";
-  }
-}
-
-/** One line per event, e.g. `#12 Ann (player) moved "Ann" (tok_1) from (2, 2) to (5, 4)`. */
-export function describeEvent(e: GameEvent): string {
-  const head = `#${e.seq} ${e.ts.slice(11, 19)} ${who(e)}`;
-  const tok = (t: Token) => `"${t.name}" (${t.id})`;
-  switch (e.type) {
-    case "player_joined":
-      return `${head} joined the game as player ${e.player.id}`;
-    case "map_created":
-      return `${head} created map ${describeMap(e.map)}`;
-    case "map_updated":
-      return `${head} changed ${e.changed.join(", ")} of map "${e.map.name}" (${e.map.id})`;
-    case "map_deleted":
-      return `${head} deleted map "${e.map.name}" (${e.map.id})`;
-    case "active_map_changed":
-      return e.mapId ? `${head} made map ${e.mapId} active` : `${head} cleared the active map`;
-    case "token_added":
-      return `${head} added token ${tok(e.token)} at ${pos(e.token.x, e.token.y)} on map ${e.token.mapId}` +
-        (e.token.hidden ? " (hidden)" : "");
-    case "token_moved":
-      return `${head} moved ${tok(e.token)} from ${pos(e.from.x, e.from.y)} to ${pos(e.to.x, e.to.y)}`;
-    case "token_updated": {
-      const details = e.changed.map((k) => {
-        const v = (e.token as Record<string, unknown>)[k];
-        return `${k}=${v === null ? "none" : String(v)}`;
-      });
-      return `${head} updated ${tok(e.token)}: ${details.join(", ")}`;
-    }
-    case "token_removed":
-      return `${head} removed token ${tok(e.token)}`;
-  }
 }
 
 export function describeEvents(events: GameEvent[], cursor: number, more: boolean): string {
