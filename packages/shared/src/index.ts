@@ -29,6 +29,18 @@ export const PlayerSchema = z.object({
 });
 export type Player = z.infer<typeof PlayerSchema>;
 
+/**
+ * A dungeon master login. A game can have several, e.g. "AI DM" (the agent)
+ * and "Human DM" (a person assisting). Each has its own key, and the event
+ * log records which one acted.
+ */
+export const DungeonMasterSchema = z.object({
+  id: Id,
+  sessionId: Id,
+  name: z.string(),
+});
+export type DungeonMaster = z.infer<typeof DungeonMasterSchema>;
+
 export const MapSchema = z.object({
   id: Id,
   sessionId: Id,
@@ -120,7 +132,7 @@ export const JoinInput = z.object({
 // ---------------------------------------------------------------------------
 
 export type Actor =
-  | { kind: "dm" }
+  | { kind: "dm"; dmId: string; name: string }
   | { kind: "player"; playerId: string; name: string }
   | { kind: "system" };
 
@@ -162,7 +174,8 @@ export const ClientMessage = z.discriminatedUnion("type", [
 ]);
 export type ClientMessage = z.infer<typeof ClientMessage>;
 
-export type Viewer = { kind: "dm" } | { kind: "player"; player: Player };
+export type Viewer = { kind: "dm"; dm: DungeonMaster } | { kind: "player"; player: Player };
+export type DmViewer = Extract<Viewer, { kind: "dm" }>;
 
 export type ServerMessage =
   | {

@@ -95,7 +95,8 @@ test("canMove: players move only their own visible tokens; the DM moves anything
   assert.equal(canMove(ann, tok({ ownerPlayerId: "p2" })), false);
   assert.equal(canMove(ann, tok({ ownerPlayerId: null })), false);
   assert.equal(canMove(ann, tok({ hidden: true })), false);
-  assert.equal(canMove({ kind: "dm" }, tok({ ownerPlayerId: null, hidden: true })), true);
+  const dm: Viewer = { kind: "dm", dm: { id: "dm_1", sessionId: "s", name: "Human DM" } };
+  assert.equal(canMove(dm, tok({ ownerPlayerId: null, hidden: true })), true);
   assert.equal(canMove(null, tok()), false);
 });
 

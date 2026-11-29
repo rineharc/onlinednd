@@ -8,6 +8,7 @@ import { buildApp } from "../src/app.ts";
 
 export const SID = "default";
 export const DM_KEY = "dm-secret";
+export const AI_DM_KEY = "ai-dm-secret";
 
 export interface Ctx {
   app: FastifyInstance;
@@ -24,7 +25,9 @@ export interface Ctx {
 
 export async function setup(): Promise<Ctx> {
   const game = new Game(openDb(":memory:"));
-  const { inviteCode } = game.ensureSession(SID, "Test", { dmKey: DM_KEY });
+  const { inviteCode } = game.ensureSession(SID, "Test");
+  game.ensureDm(SID, "Human DM", DM_KEY);
+  game.ensureDm(SID, "AI DM", AI_DM_KEY);
   const dataDir = mkdtempSync(join(tmpdir(), "onlinednd-test-"));
   const app = await buildApp({ game, dataDir });
 

@@ -5,6 +5,8 @@ import type {
   Actor,
   CreateMapInput,
   CreateTokenInput,
+  DmViewer,
+  DungeonMaster,
   GameEvent,
   GameEventData,
   GameMap,
@@ -52,6 +54,12 @@ const toSession = (r: Row): Session => ({
   activeMapId: (r.active_map_id as string | null) ?? null,
 });
 
+const toDm = (r: Row): DungeonMaster => ({
+  id: r.id as string,
+  sessionId: r.session_id as string,
+  name: r.name as string,
+});
+
 const toPlayer = (r: Row): Player => ({
   id: r.id as string,
   sessionId: r.session_id as string,
@@ -93,20 +101,34 @@ const toEvent = (r: Row): GameEvent =>
     actor: JSON.parse(r.actor as string) as Actor,
   }) as GameEvent;
 
-const DM: Actor = { kind: "dm" };
-
 function actorOf(viewer: Viewer): Actor {
   return viewer.kind === "dm"
-    ? DM
+    ? { kind: "dm", dmId: viewer.dm.id, name: viewer.dm.name }
     : { kind: "player", playerId: viewer.player.id, name: viewer.player.name };
+}
+
+function actorId(actor: Actor): string | null {
+  return actor.kind === "dm" ? actor.dmId : actor.kind === "player" ? actor.playerId : null;
 }
 
 export interface EventQuery {
   /** Return events with seq greater than this. */
   since: number;
   limit?: number;
-  /** Leave out events the DM caused (so the DM only sees what players did). */
+  /** Leave out events caused by any DM. */
   excludeDm?: boolean;
+  /**
+   * Leave out events caused by this DM or player, typically the caller, so an
+   * agent isn't woken by its own actions but still sees other DMs' actions.
+   */
+  excludeActorId?: string;
+}
+
+/** Whether an event passes the query's actor filters. */
+function matchesActor(e: GameEvent, q: EventQuery): boolean {
+  if (q.excludeDm && e.actor.kind === "dm") return false;
+  if (q.excludeActorId && actorId(e.actor) === q.excludeActorId) return false;
+  return true;
 }
 
 /**
@@ -132,28 +154,49 @@ export class Game {
   // Sessions & auth
   // -------------------------------------------------------------------------
 
-  /** Creates the session if missing. Returns its secrets for display at startup. */
-  ensureSession(
-    id: string,
-    name: string,
-    opts: { dmKey?: string } = {},
-  ): { session: Session; dmKey: string; inviteCode: string } {
+  /** Creates the session if missing. Returns its invite code for display at startup. */
+  ensureSession(id: string, name: string): { session: Session; inviteCode: string } {
     let row = this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as Row | undefined;
     if (!row) {
       this.db
-        .prepare(
-          "INSERT INTO sessions (id, name, dm_key, invite_code, created_at) VALUES (?, ?, ?, ?, ?)",
-        )
-        .run(id, name, opts.dmKey ?? secret(), randomBytes(4).toString("hex"), now());
-    } else if (opts.dmKey && opts.dmKey !== row.dm_key) {
-      this.db.prepare("UPDATE sessions SET dm_key = ? WHERE id = ?").run(opts.dmKey, id);
+        .prepare("INSERT INTO sessions (id, name, invite_code, created_at) VALUES (?, ?, ?, ?)")
+        .run(id, name, randomBytes(4).toString("hex"), now());
+      row = this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as Row;
     }
-    row = this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as Row;
-    return {
-      session: toSession(row),
-      dmKey: row.dm_key as string,
-      inviteCode: row.invite_code as string,
-    };
+    return { session: toSession(row), inviteCode: row.invite_code as string };
+  }
+
+  /**
+   * Creates a named DM login for the session if missing. If key is given, the
+   * DM's key is set to it; otherwise a new DM gets a random key. Returns the
+   * DM and its current key.
+   */
+  ensureDm(sessionId: string, name: string, key?: string): { dm: DungeonMaster; key: string } {
+    this.getSession(sessionId);
+    const find = () =>
+      this.db.prepare("SELECT * FROM dms WHERE session_id = ? AND name = ?").get(sessionId, name) as
+        | Row
+        | undefined;
+    const row = find();
+    if (!row) {
+      this.db
+        .prepare(
+          "INSERT INTO dms (id, session_id, name, auth_key, created_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .run(newId("dm"), sessionId, name, key ?? secret(), now());
+    } else if (key && key !== row.auth_key) {
+      this.db.prepare("UPDATE dms SET auth_key = ? WHERE id = ?").run(key, row.id as string);
+    }
+    const final = find()!;
+    return { dm: toDm(final), key: final.auth_key as string };
+  }
+
+  listDms(sessionId: string): DungeonMaster[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM dms WHERE session_id = ? ORDER BY created_at")
+        .all(sessionId) as Row[]
+    ).map(toDm);
   }
 
   getSession(sessionId: string): Session {
@@ -164,14 +207,14 @@ export class Game {
     return toSession(row);
   }
 
-  /** Resolves a bearer credential (DM key or player token) for a session. */
+  /** Resolves a bearer credential (a DM key or player token) for a session. */
   authenticate(sessionId: string, credential: string | undefined): Viewer {
     if (!credential) throw new GameError("unauthorized", "missing credentials");
-    const s = this.db.prepare("SELECT dm_key FROM sessions WHERE id = ?").get(sessionId) as
-      | Row
-      | undefined;
-    if (!s) throw new GameError("not_found", `session ${sessionId} not found`);
-    if (safeEqual(credential, s.dm_key as string)) return { kind: "dm" };
+    this.getSession(sessionId);
+    const d = this.db
+      .prepare("SELECT * FROM dms WHERE session_id = ? AND auth_key = ?")
+      .get(sessionId, credential) as Row | undefined;
+    if (d) return { kind: "dm", dm: toDm(d) };
     const p = this.db
       .prepare("SELECT * FROM players WHERE session_id = ? AND auth_token = ?")
       .get(sessionId, credential) as Row | undefined;
@@ -215,7 +258,7 @@ export class Game {
   // Maps
   // -------------------------------------------------------------------------
 
-  createMap(sessionId: string, input: CreateMapInput): GameMap {
+  createMap(sessionId: string, by: DmViewer, input: CreateMapInput): GameMap {
     this.getSession(sessionId);
     const map: GameMap = { id: newId("map"), sessionId, ...input };
     this.mutate(() => {
@@ -236,7 +279,7 @@ export class Game {
           map.offsetY,
           now(),
         );
-      this.record(sessionId, DM, { type: "map_created", map });
+      this.record(sessionId, actorOf(by), { type: "map_created", map });
     });
     return map;
   }
@@ -257,13 +300,13 @@ export class Game {
     return toMap(row);
   }
 
-  setActiveMap(sessionId: string, mapId: string | null): Session {
+  setActiveMap(sessionId: string, by: DmViewer, mapId: string | null): Session {
     const session = this.getSession(sessionId);
     if (mapId !== null) this.getMap(sessionId, mapId);
     if (session.activeMapId === mapId) return session;
     this.mutate(() => {
       this.db.prepare("UPDATE sessions SET active_map_id = ? WHERE id = ?").run(mapId, sessionId);
-      this.record(sessionId, DM, { type: "active_map_changed", mapId });
+      this.record(sessionId, actorOf(by), { type: "active_map_changed", mapId });
     });
     return { ...session, activeMapId: mapId };
   }
@@ -291,7 +334,7 @@ export class Game {
     return toToken(row);
   }
 
-  createToken(sessionId: string, input: CreateTokenInput): Token {
+  createToken(sessionId: string, by: DmViewer, input: CreateTokenInput): Token {
     const map = this.getMap(sessionId, input.mapId);
     if (input.ownerPlayerId) this.requirePlayer(sessionId, input.ownerPlayerId);
     this.checkBounds(map, input.x, input.y, input.size);
@@ -316,7 +359,7 @@ export class Game {
           token.hidden ? 1 : 0,
           now(),
         );
-      this.record(sessionId, DM, { type: "token_added", token });
+      this.record(sessionId, actorOf(by), { type: "token_added", token });
     });
     return token;
   }
@@ -354,7 +397,7 @@ export class Game {
   }
 
   /** DM-only: change any token property, including position. */
-  updateToken(sessionId: string, tokenId: string, input: UpdateTokenInput): Token {
+  updateToken(sessionId: string, by: DmViewer, tokenId: string, input: UpdateTokenInput): Token {
     let token = this.getToken(sessionId, tokenId);
     const { x, y, ...rest } = input;
     if (x !== undefined && y !== undefined) {
@@ -388,21 +431,21 @@ export class Game {
             next.hidden ? 1 : 0,
             tokenId,
           );
-        this.record(sessionId, DM, { type: "token_updated", token: next, changed });
+        this.record(sessionId, actorOf(by), { type: "token_updated", token: next, changed });
       });
       token = next;
     }
     if (x !== undefined && y !== undefined) {
-      token = this.moveToken(sessionId, { kind: "dm" }, tokenId, x, y);
+      token = this.moveToken(sessionId, by, tokenId, x, y);
     }
     return token;
   }
 
-  removeToken(sessionId: string, tokenId: string): void {
+  removeToken(sessionId: string, by: DmViewer, tokenId: string): void {
     const token = this.getToken(sessionId, tokenId);
     this.mutate(() => {
       this.db.prepare("DELETE FROM tokens WHERE id = ?").run(tokenId);
-      this.record(sessionId, DM, { type: "token_removed", token });
+      this.record(sessionId, actorOf(by), { type: "token_removed", token });
     });
   }
 
@@ -433,10 +476,15 @@ export class Game {
 
   getEvents(sessionId: string, q: EventQuery): GameEvent[] {
     const limit = Math.min(Math.max(q.limit ?? 100, 1), 500);
-    const sql = q.excludeDm
-      ? "SELECT * FROM events WHERE session_id = ? AND seq > ? AND actor_kind != 'dm' ORDER BY seq LIMIT ?"
-      : "SELECT * FROM events WHERE session_id = ? AND seq > ? ORDER BY seq LIMIT ?";
-    return (this.db.prepare(sql).all(sessionId, q.since, limit) as Row[]).map(toEvent);
+    const where = ["session_id = ?", "seq > ?"];
+    const params: (string | number)[] = [sessionId, q.since];
+    if (q.excludeDm) where.push("actor_kind != 'dm'");
+    if (q.excludeActorId) {
+      where.push("(actor_id IS NULL OR actor_id != ?)");
+      params.push(q.excludeActorId);
+    }
+    const sql = `SELECT * FROM events WHERE ${where.join(" AND ")} ORDER BY seq LIMIT ?`;
+    return (this.db.prepare(sql).all(...params, limit) as Row[]).map(toEvent);
   }
 
   /** Latest event seq for the session (0 if none). Use as a starting cursor. */
@@ -469,8 +517,7 @@ export class Game {
       };
       const timer = setTimeout(done, timeoutMs);
       const off = this.onEvent((e) => {
-        if (e.sessionId !== sessionId || e.seq <= q.since) return;
-        if (q.excludeDm && e.actor.kind === "dm") return;
+        if (e.sessionId !== sessionId || e.seq <= q.since || !matchesActor(e, q)) return;
         done();
       });
       signal?.addEventListener("abort", done, { once: true });
@@ -501,9 +548,9 @@ export class Game {
     const actorJson = JSON.stringify(actor);
     const res = this.db
       .prepare(
-        "INSERT INTO events (session_id, ts, actor_kind, actor, type, data) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO events (session_id, ts, actor_kind, actor_id, actor, type, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
       )
-      .run(sessionId, ts, actor.kind, actorJson, data.type, JSON.stringify(data));
+      .run(sessionId, ts, actor.kind, actorId(actor), actorJson, data.type, JSON.stringify(data));
     this.pending.push({ ...data, seq: Number(res.lastInsertRowid), sessionId, ts, actor });
   }
 

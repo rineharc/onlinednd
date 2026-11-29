@@ -29,7 +29,7 @@ export function Sidebar({ state, hover, onLeave }: Props) {
 
       <section>
         <h2>You</h2>
-        <p>{you ? (you.kind === "dm" ? "Dungeon Master" : you.player.name) : "…"}</p>
+        <p>{you ? (you.kind === "dm" ? `${you.dm.name} (DM)` : you.player.name) : "…"}</p>
       </section>
 
       {map && (

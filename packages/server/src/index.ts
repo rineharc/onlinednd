@@ -16,9 +16,11 @@ mkdirSync(DATA_DIR, { recursive: true });
 const game = new Game(openDb(join(DATA_DIR, "game.db")));
 
 // Proof of concept: one game, created on first start.
-const { dmKey, inviteCode } = game.ensureSession(SESSION_ID, "Default campaign", {
-  dmKey: process.env.DM_KEY,
-});
+const { inviteCode } = game.ensureSession(SESSION_ID, "Default campaign");
+// Two DM logins: the AI agent and a human who can assist. Keys come from the
+// environment, or are generated once and kept in the database.
+const human = game.ensureDm(SESSION_ID, "Human DM", process.env.DM_KEY || undefined);
+const ai = game.ensureDm(SESSION_ID, "AI DM", process.env.AI_DM_KEY || undefined);
 
 const app = await buildApp({ game, dataDir: DATA_DIR, logger: true, webDir: WEB_DIR });
 await app.listen({ port: PORT, host: HOST });
@@ -30,14 +32,15 @@ const webNote = existsSync(join(WEB_DIR, "index.html"))
 
 console.log(`
   onlinednd server listening on ${HOST}:${PORT}
-  session:     ${SESSION_ID}
-  DM key:      ${dmKey}
-  invite code: ${inviteCode}
+  session:      ${SESSION_ID}
+  Human DM key: ${human.key}
+  AI DM key:    ${ai.key}
+  invite code:  ${inviteCode}
 
-  Player link: ${PUBLIC_URL}/?${q({ session: SESSION_ID, invite: inviteCode })}
-  DM view:     ${PUBLIC_URL}/?${q({ session: SESSION_ID, dm: dmKey })}
-${webNote}  REST:        ${PUBLIC_URL}/api/sessions/${SESSION_ID}/...
-  WebSocket:   ${PUBLIC_URL.replace(/^http/, "ws")}/ws/sessions/${SESSION_ID}?token=<key>
+  Player link:  ${PUBLIC_URL}/?${q({ session: SESSION_ID, invite: inviteCode })}
+  DM view:      ${PUBLIC_URL}/?${q({ session: SESSION_ID, dm: human.key })}
+${webNote}  REST:         ${PUBLIC_URL}/api/sessions/${SESSION_ID}/...
+  WebSocket:    ${PUBLIC_URL.replace(/^http/, "ws")}/ws/sessions/${SESSION_ID}?token=<key>
 `);
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {

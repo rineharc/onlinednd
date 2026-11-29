@@ -11,6 +11,7 @@ import {
   JoinInput,
   SetActiveMapInput,
   UpdateTokenInput,
+  type DmViewer,
   type Viewer,
 } from "@onlinednd/shared";
 import { GameError, type Game } from "../game.ts";
@@ -21,13 +22,17 @@ type MapParams = { sid: string; mid: string };
 
 const Position = z.object({ x: z.number().int().min(0), y: z.number().int().min(0) });
 
+const Bool = z
+  .enum(["true", "false", "1", "0"])
+  .default("false")
+  .transform((v) => v === "true" || v === "1");
+
 const EventsQuery = z.object({
   since: z.coerce.number().int().min(0).default(0),
   limit: z.coerce.number().int().min(1).max(500).default(100),
-  excludeDm: z
-    .enum(["true", "false", "1", "0"])
-    .default("false")
-    .transform((v) => v === "true" || v === "1"),
+  excludeDm: Bool,
+  /** Leave out the caller's own actions (but keep other DMs' actions). */
+  excludeSelf: Bool,
   /** Seconds to wait for a new event before returning an empty list. */
   wait: z.coerce.number().min(0).max(50).default(0),
 });
@@ -49,8 +54,10 @@ export function registerApi(app: FastifyInstance, game: Game, uploadsDir: string
   const viewer = (req: FastifyRequest<{ Params: SessionParams }>): Viewer =>
     game.authenticate(req.params.sid, bearer(req));
 
-  const dm = (req: FastifyRequest<{ Params: SessionParams }>): void => {
-    if (viewer(req).kind !== "dm") throw new GameError("forbidden", "DM only");
+  const dm = (req: FastifyRequest<{ Params: SessionParams }>): DmViewer => {
+    const v = viewer(req);
+    if (v.kind !== "dm") throw new GameError("forbidden", "DM only");
+    return v;
   };
 
   app.get("/api/health", async () => ({ ok: true }));
@@ -87,8 +94,7 @@ export function registerApi(app: FastifyInstance, game: Game, uploadsDir: string
   });
 
   app.post<{ Params: SessionParams }>("/api/sessions/:sid/maps", async (req, reply) => {
-    dm(req);
-    const map = game.createMap(req.params.sid, CreateMapInput.parse(req.body));
+    const map = game.createMap(req.params.sid, dm(req), CreateMapInput.parse(req.body));
     return reply.code(201).send(map);
   });
 
@@ -99,9 +105,9 @@ export function registerApi(app: FastifyInstance, game: Game, uploadsDir: string
   });
 
   app.put<{ Params: SessionParams }>("/api/sessions/:sid/active-map", async (req) => {
-    dm(req);
+    const by = dm(req);
     const { mapId } = SetActiveMapInput.parse(req.body);
-    return game.setActiveMap(req.params.sid, mapId);
+    return game.setActiveMap(req.params.sid, by, mapId);
   });
 
   // --- Tokens (DM) ----------------------------------------------------------
@@ -115,30 +121,34 @@ export function registerApi(app: FastifyInstance, game: Game, uploadsDir: string
   );
 
   app.post<{ Params: SessionParams }>("/api/sessions/:sid/tokens", async (req, reply) => {
-    dm(req);
-    const token = game.createToken(req.params.sid, CreateTokenInput.parse(req.body));
+    const token = game.createToken(req.params.sid, dm(req), CreateTokenInput.parse(req.body));
     return reply.code(201).send(token);
   });
 
   app.patch<{ Params: TokenParams }>("/api/sessions/:sid/tokens/:tid", async (req) => {
-    dm(req);
-    return game.updateToken(req.params.sid, req.params.tid, UpdateTokenInput.parse(req.body));
+    const by = dm(req);
+    return game.updateToken(req.params.sid, by, req.params.tid, UpdateTokenInput.parse(req.body));
   });
 
   app.delete<{ Params: TokenParams }>("/api/sessions/:sid/tokens/:tid", async (req, reply) => {
-    dm(req);
-    game.removeToken(req.params.sid, req.params.tid);
+    game.removeToken(req.params.sid, dm(req), req.params.tid);
     return reply.code(204).send();
   });
 
   // --- Event log (DM) -------------------------------------------------------
 
   app.get<{ Params: SessionParams }>("/api/sessions/:sid/events", async (req) => {
-    dm(req);
+    const by = dm(req);
     const q = EventsQuery.parse(req.query);
+    const query = {
+      since: q.since,
+      limit: q.limit,
+      excludeDm: q.excludeDm,
+      ...(q.excludeSelf ? { excludeActorId: by.dm.id } : {}),
+    };
     const abort = new AbortController();
     req.raw.once("close", () => abort.abort());
-    const events = await game.waitForEvents(req.params.sid, q, q.wait * 1000, abort.signal);
+    const events = await game.waitForEvents(req.params.sid, query, q.wait * 1000, abort.signal);
     const cursor = events.at(-1)?.seq ?? Math.max(q.since, 0);
     return { events, cursor };
   });
