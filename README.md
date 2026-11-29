@@ -5,8 +5,8 @@ holds the game state (maps and tokens). Players move their own tokens from a
 browser; the AI DM (a Hermes agent) can create maps and tokens and move
 anything.
 
-**Status:** steps 1–2 of 4 done: game server and player web app. Still to
-come: MCP endpoint for the AI DM, end-to-end test with Hermes.
+**Status:** game server, player web app and MCP endpoint for the AI DM are
+done. Next: DM tools in the web app for a human DM.
 
 ## Layout
 
@@ -33,6 +33,51 @@ code**, a **player link** (`/?session=default&invite=<code>`) and a **DM view
 link** (`/?session=default&dm=<key>`). Send players the player link; they
 enter a name and join. The DM view shows hidden tokens and can drag anything.
 
+## AI DM (Hermes) via MCP
+
+The server exposes an MCP endpoint (Streamable HTTP, stateless):
+
+```
+POST /mcp/sessions/<session>      Authorization: Bearer <AI DM key>
+```
+
+Add it to Hermes in `~/.hermes/config.yaml`, then run `/reload-mcp` in a
+Hermes session (or `hermes mcp test onlinednd`):
+
+```yaml
+mcp_servers:
+  onlinednd:
+    url: "http://localhost:3000/mcp/sessions/default"   # :8080 via the web container also works
+    headers:
+      Authorization: "Bearer ${ONLINEDND_AI_DM_KEY}"     # put the key in ~/.hermes/.env
+    timeout: 300   # Hermes default; wait_for_events never blocks longer than 240 s
+```
+
+| Tool              | What it does                                                                 |
+|-------------------|-------------------------------------------------------------------------------|
+| `get_board_state` | Text description of a map (default: active): tokens with positions, owners, visibility, an ASCII grid, players, other maps |
+| `list_maps`       | All maps, marking the active one                                             |
+| `list_players`    | Joined players and the invite link                                            |
+| `get_events`      | What happened since the AI last looked (remembers its position; skips its own actions unless `include_own`) |
+| `wait_for_events` | Blocks until a player or another DM acts, or `timeout_seconds` (≤ 240) passes |
+| `create_map`      | New map, optionally over an image, optionally made active                     |
+| `update_map`      | Change name, image, grid size, cell size or grid offset                       |
+| `delete_map`      | Delete a map and its tokens                                                   |
+| `set_active_map`  | Choose which map players see                                                  |
+| `add_token`       | Place a token (size, colour, image, owner, hidden)                            |
+| `move_token`      | Move any token                                                                |
+| `update_token`    | Rename, resize, recolour, change image, assign owner, hide or reveal          |
+| `remove_token`    | Remove a token                                                                |
+
+Tools return plain text with IDs (`map_…`, `tok_…`, `plr_…`) because models
+read that more reliably than JSON. Errors come back as tool errors with a
+readable message (e.g. "position (10,0) with size 1 is outside the 10x10
+grid"). The server also sends MCP `instructions` explaining coordinates and
+the get_board_state → act → wait_for_events loop.
+
+Every tool calls the same server code as the REST API, so a human DM (via
+the web app or REST) can do everything the AI DM can, and vice versa.
+
 ## Docker
 
 ```sh
@@ -48,7 +93,7 @@ The DM keys default to `dev-dm-key` (human) and `dev-ai-dm-key` (AI); set
 | Image    | Dockerfile                  | Port | What it does                                              |
 |----------|-----------------------------|------|-----------------------------------------------------------|
 | `server` | `docker/server.Dockerfile`  | 3000 | API, WebSocket, SQLite + uploads in `/data`                |
-| `web`    | `docker/web.Dockerfile`     | 8080 | nginx: serves the app, forwards `/api`, `/ws`, `/uploads` to `SERVER_URL` |
+| `web`    | `docker/web.Dockerfile`     | 8080 | nginx: serves the app, forwards `/api`, `/ws`, `/mcp`, `/uploads` to `SERVER_URL` |
 
 Both run as non-root and have health checks (`/api/health`, `/healthz`).
 Port 3000 is also published so an AI DM on the host can call the API directly.
@@ -61,8 +106,9 @@ Port 3000 is also published so an AI DM on the host can call the API directly.
 - The web pods are stateless and can scale freely.
 - Put `DM_KEY` and `AI_DM_KEY` in a Secret, and set `PUBLIC_URL` to the public address.
 - Either keep nginx forwarding (point `SERVER_URL` at the server Service), or
-  route `/api`, `/ws` and `/uploads` to the server in the Ingress. Raise the
-  Ingress read timeout above 60 s for WebSockets and the 50 s event long-poll.
+  route `/api`, `/ws`, `/mcp` and `/uploads` to the server in the Ingress.
+  Raise the Ingress read timeout for WebSockets, the 50 s event long-poll and
+  MCP `wait_for_events` (up to 240 s), e.g. to 270 s.
 
 ## Web app
 
@@ -117,7 +163,10 @@ All paths are under `/api/sessions/:sid`.
 | GET    | `/maps`                  | DM     |                                                                               |
 | POST   | `/maps`                  | DM     | `{name, gridWidth, gridHeight, imageUrl?, cellPx?, offsetX?, offsetY?}`       |
 | GET    | `/maps/:mid`             | DM     | Map with all its tokens                                                      |
+| PATCH  | `/maps/:mid`             | DM     | Any of `name, imageUrl, gridWidth, gridHeight, cellPx, offsetX, offsetY`      |
+| DELETE | `/maps/:mid`             | DM     | Deletes the map and its tokens                                                |
 | PUT    | `/active-map`            | DM     | `{mapId}` (or `null`)                                                         |
+| GET    | `/invite`                | DM     | `{inviteCode, url}`                                                           |
 | GET    | `/tokens?mapId=`         | DM     |                                                                               |
 | POST   | `/tokens`                | DM     | `{mapId, name, x, y, size?, color?, imageUrl?, ownerPlayerId?, hidden?}`      |
 | PATCH  | `/tokens/:tid`           | DM     | Any of `name, x, y, size, color, imageUrl, ownerPlayerId, hidden`             |

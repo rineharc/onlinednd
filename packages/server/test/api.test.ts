@@ -243,3 +243,27 @@ test("a waiting AI DM is woken by the human DM but not by itself", async () => {
   assert.equal(res.body.events.length, 1);
   assert.equal(res.body.events[0].actor.name, "Human DM");
 });
+
+test("the DM can edit and delete maps and read the invite link", async () => {
+  const { mapId } = await mapWithToken(null); // token at (1,1) on a 10x8 grid
+  const upd = await ctx.call("PATCH", `/maps/${mapId}`, { body: { name: "Big Cave", cellPx: 100, offsetX: 5 } });
+  assert.equal(upd.status, 200);
+  assert.equal(upd.body.name, "Big Cave");
+  assert.equal(upd.body.cellPx, 100);
+
+  const shrink = await ctx.call("PATCH", `/maps/${mapId}`, { body: { gridWidth: 1 } });
+  assert.equal(shrink.status, 400);
+
+  const invite = await ctx.call("GET", "/invite");
+  assert.equal(invite.body.inviteCode, ctx.inviteCode);
+  assert.equal(invite.body.url, `http://play.test/?session=default&invite=${ctx.inviteCode}`);
+  const ann = await ctx.join("Ann");
+  assert.equal((await ctx.call("GET", "/invite", { token: ann.token })).status, 403);
+
+  assert.equal((await ctx.call("DELETE", `/maps/${mapId}`)).status, 204);
+  const state = await ctx.call("GET", "/state");
+  assert.equal(state.body.map, null);
+  assert.equal(state.body.session.activeMapId, null);
+  const types = (await ctx.call("GET", "/events")).body.events.map((e: any) => e.type);
+  assert.deepEqual(types.slice(-3), ["player_joined", "active_map_changed", "map_deleted"]);
+});

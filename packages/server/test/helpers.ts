@@ -29,7 +29,7 @@ export async function setup(): Promise<Ctx> {
   game.ensureDm(SID, "Human DM", DM_KEY);
   game.ensureDm(SID, "AI DM", AI_DM_KEY);
   const dataDir = mkdtempSync(join(tmpdir(), "onlinednd-test-"));
-  const app = await buildApp({ game, dataDir });
+  const app = await buildApp({ game, dataDir, publicUrl: "http://play.test" });
 
   const call: Ctx["call"] = async (method, path, opts = {}) => {
     const token = opts.token === undefined ? DM_KEY : opts.token;
