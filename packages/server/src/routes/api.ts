@@ -34,6 +34,8 @@ const EventsQuery = z.object({
   excludeDm: Bool,
   /** Leave out the caller's own actions (but keep other DMs' actions). */
   excludeSelf: Bool,
+  /** Return the last N events instead (ignores the other options). */
+  tail: z.coerce.number().int().min(1).max(500).optional(),
   /** Seconds to wait for a new event before returning an empty list. */
   wait: z.coerce.number().min(0).max(50).default(0),
 });
@@ -161,6 +163,10 @@ export function registerApi(
   app.get<{ Params: SessionParams }>("/api/sessions/:sid/events", async (req) => {
     const by = dm(req);
     const q = EventsQuery.parse(req.query);
+    if (q.tail) {
+      const events = game.recentEvents(req.params.sid, q.tail);
+      return { events, cursor: events.at(-1)?.seq ?? 0 };
+    }
     const query = {
       since: q.since,
       limit: q.limit,

@@ -154,7 +154,7 @@ export type GameEventData =
   | { type: "map_created"; map: GameMap }
   | { type: "map_updated"; map: GameMap; changed: string[] }
   | { type: "map_deleted"; map: GameMap }
-  | { type: "active_map_changed"; mapId: string | null }
+  | { type: "active_map_changed"; mapId: string | null; mapName?: string | null }
   | { type: "token_added"; token: Token }
   | {
       type: "token_moved";
@@ -204,6 +204,8 @@ export type ServerMessage =
   | { type: "token_upsert"; token: Token }
   | { type: "token_removed"; tokenId: string }
   | { type: "player_joined"; player: Player }
+  /** DM clients only: every game event, for the activity feed. */
+  | { type: "event"; event: GameEvent }
   | {
       type: "move_rejected";
       requestId?: string;

@@ -31,6 +31,14 @@ export function snapToCell(map: GameMap, px: { x: number; y: number }, size: num
   };
 }
 
+/** Top-left cell for placing a token of this size at the clicked cell, kept on the grid. */
+export function placementCell(map: GameMap, clicked: Cell, size: number): Cell {
+  return {
+    x: Math.min(Math.max(clicked.x, 0), map.gridWidth - size),
+    y: Math.min(Math.max(clicked.y, 0), map.gridHeight - size),
+  };
+}
+
 /** Pixel size of the area covered by the grid. */
 export function gridPx(map: GameMap): { width: number; height: number } {
   return { width: map.gridWidth * map.cellPx, height: map.gridHeight * map.cellPx };

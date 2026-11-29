@@ -75,6 +75,7 @@ export function registerWs(app: FastifyInstance, game: Game): void {
     }
     for (const client of clients) {
       if (client.sessionId !== e.sessionId) continue;
+      if (client.viewer.kind === "dm") send(client.socket, { type: "event", event: e });
       const msg = messageFor(game, client, e, activeMapId);
       if (msg) send(client.socket, msg);
     }

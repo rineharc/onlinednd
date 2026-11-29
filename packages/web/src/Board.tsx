@@ -4,7 +4,7 @@ import type Konva from "konva";
 import useImage from "use-image";
 import type { GameMap, Token, Viewer } from "@onlinednd/shared";
 import { canMove } from "./state.ts";
-import { cellToPx, fitView, gridPx, initials, pxToCell, snapToCell, type Cell } from "./geometry.ts";
+import { cellToPx, fitView, gridPx, initials, placementCell, pxToCell, snapToCell, type Cell } from "./geometry.ts";
 
 interface BoardProps {
   map: GameMap;
@@ -12,17 +12,35 @@ interface BoardProps {
   you: Viewer | null;
   onMove: (tokenId: string, x: number, y: number) => void;
   onHover: (cell: Cell | null) => void;
+  /** DM tools: the selected token, highlighted on the board. */
+  selectedId?: string | null;
+  /** DM tools: called when a token is clicked (or null when empty space is). */
+  onSelect?: (tokenId: string | null) => void;
+  /** DM tools: when set, clicking a cell places a token of this size there. */
+  placing?: { size: number } | null;
+  onPlace?: (cell: Cell) => void;
 }
 
 const MIN_SCALE = 0.1;
 const MAX_SCALE = 8;
 
-export function Board({ map, tokens, you, onMove, onHover }: BoardProps) {
+export function Board({
+  map,
+  tokens,
+  you,
+  onMove,
+  onHover,
+  selectedId = null,
+  onSelect,
+  placing = null,
+  onPlace,
+}: BoardProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const size = useElementSize(containerRef);
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
   const fittedFor = useRef<string | null>(null);
   const [ghost, setGhost] = useState<{ cell: Cell; size: number } | null>(null);
+  const [hoverCell, setHoverCell] = useState<Cell | null>(null);
 
   const world = {
     width: map.offsetX + gridPx(map).width,
@@ -49,8 +67,24 @@ export function Board({ map, tokens, you, onMove, onHover }: BoardProps) {
 
   const onMouseMove = (e: Konva.KonvaEventObject<MouseEvent>) => {
     const pos = e.target.getStage()?.getRelativePointerPosition();
-    onHover(pos ? pxToCell(map, pos) : null);
+    const cell = pos ? pxToCell(map, pos) : null;
+    setHoverCell(cell);
+    onHover(cell);
   };
+
+  // Clicks that reach the stage hit empty space (tokens stop propagation).
+  const onStageClick = (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
+    const pos = e.target.getStage()?.getRelativePointerPosition();
+    if (placing && onPlace) {
+      const cell = pos ? pxToCell(map, pos) : null;
+      if (cell) onPlace(placementCell(map, cell, placing.size));
+      return;
+    }
+    onSelect?.(null);
+  };
+
+  // While placing, outline where the token would go.
+  const placeCell = placing && hoverCell ? placementCell(map, hoverCell, placing.size) : null;
 
   return (
     <div ref={containerRef} className="board">
@@ -71,7 +105,13 @@ export function Board({ map, tokens, you, onMove, onHover }: BoardProps) {
           }}
           onWheel={onWheel}
           onMouseMove={onMouseMove}
-          onMouseLeave={() => onHover(null)}
+          onMouseLeave={() => {
+            setHoverCell(null);
+            onHover(null);
+          }}
+          onClick={onStageClick}
+          onTap={onStageClick}
+          style={{ cursor: placing ? "crosshair" : undefined }}
         >
           <Layer>
             <MapBackground map={map} />
@@ -89,12 +129,28 @@ export function Board({ map, tokens, you, onMove, onHover }: BoardProps) {
                 listening={false}
               />
             )}
+            {placeCell && placing && (
+              <Rect
+                {...cellToPx(map, placeCell)}
+                width={placing.size * map.cellPx}
+                height={placing.size * map.cellPx}
+                cornerRadius={(placing.size * map.cellPx) / 2}
+                stroke="#6cc28a"
+                strokeWidth={2}
+                strokeScaleEnabled={false}
+                dash={[6, 4]}
+                fill="rgba(108, 194, 138, 0.2)"
+                listening={false}
+              />
+            )}
             {tokens.map((t) => (
               <TokenNode
                 key={t.id}
                 token={t}
                 map={map}
-                draggable={canMove(you, t)}
+                selected={t.id === selectedId}
+                onClick={onSelect && !placing ? () => onSelect(t.id) : undefined}
+                draggable={canMove(you, t) && !placing}
                 mine={you?.kind === "player" && t.ownerPlayerId === you.player.id}
                 onDragMove={(cell) => setGhost({ cell, size: t.size })}
                 onDragEnd={(cell) => {
@@ -155,13 +211,15 @@ function GridLines({ map }: { map: GameMap }) {
 interface TokenNodeProps {
   token: Token;
   map: GameMap;
+  selected: boolean;
+  onClick?: () => void;
   draggable: boolean;
   mine: boolean;
   onDragMove: (cell: Cell) => void;
   onDragEnd: (cell: Cell) => void;
 }
 
-function TokenNode({ token, map, draggable, mine, onDragMove, onDragEnd }: TokenNodeProps) {
+function TokenNode({ token, map, selected, onClick, draggable, mine, onDragMove, onDragEnd }: TokenNodeProps) {
   const [image] = useImage(token.imageUrl ?? "", "anonymous");
   const pos = cellToPx(map, token);
   const d = token.size * map.cellPx;
@@ -180,7 +238,17 @@ function TokenNode({ token, map, draggable, mine, onDragMove, onDragEnd }: Token
       y={pos.y}
       draggable={draggable}
       opacity={token.hidden ? 0.45 : 1}
-      onMouseEnter={(e) => draggable && setCursor(e, "grab")}
+      onClick={(e) => {
+        if (!onClick) return;
+        e.cancelBubble = true;
+        onClick();
+      }}
+      onTap={(e) => {
+        if (!onClick) return;
+        e.cancelBubble = true;
+        onClick();
+      }}
+      onMouseEnter={(e) => (draggable || onClick) && setCursor(e, draggable ? "grab" : "pointer")}
       onMouseLeave={(e) => setCursor(e, "")}
       onDragStart={(e) => {
         e.target.moveToTop();
@@ -195,6 +263,17 @@ function TokenNode({ token, map, draggable, mine, onDragMove, onDragEnd }: Token
         onDragEnd(cell);
       }}
     >
+      {selected && (
+        <Circle
+          x={d / 2}
+          y={d / 2}
+          radius={r + ring * 2}
+          stroke="#6cc28a"
+          strokeWidth={ring * 1.2}
+          dash={[ring * 3, ring * 2]}
+          listening={false}
+        />
+      )}
       <Circle
         x={d / 2}
         y={d / 2}

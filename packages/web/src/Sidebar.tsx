@@ -1,10 +1,16 @@
+import type { ReactNode } from "react";
+import type { GameMap } from "@onlinednd/shared";
 import type { GameState } from "./state.ts";
 import type { Cell } from "./geometry.ts";
 
 interface Props {
   state: GameState;
+  /** The map on this client's board (a DM may be previewing a non-active one). */
+  map: GameMap | null;
   hover: Cell | null;
   onLeave: () => void;
+  /** Extra panels, e.g. DM tools. */
+  children?: ReactNode;
 }
 
 const STATUS_LABEL = {
@@ -14,8 +20,8 @@ const STATUS_LABEL = {
   closed: "Disconnected",
 } as const;
 
-export function Sidebar({ state, hover, onLeave }: Props) {
-  const { you, players, map, session } = state;
+export function Sidebar({ state, map, hover, onLeave, children }: Props) {
+  const { you, players, session } = state;
   const myId = you?.kind === "player" ? you.player.id : null;
   const tokens = Object.values(state.tokens);
   const mine = myId ? tokens.filter((t) => t.ownerPlayerId === myId) : [];
@@ -62,21 +68,25 @@ export function Sidebar({ state, hover, onLeave }: Props) {
         </section>
       )}
 
-      <section>
-        <h2>Players</h2>
-        {players.length === 0 ? (
-          <p className="muted">No players yet</p>
-        ) : (
-          <ul>
-            {players.map((p) => (
-              <li key={p.id}>
-                {p.name}
-                {p.id === myId && <span className="muted"> (you)</span>}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {children}
+
+      {you?.kind !== "dm" && (
+        <section>
+          <h2>Players</h2>
+          {players.length === 0 ? (
+            <p className="muted">No players yet</p>
+          ) : (
+            <ul>
+              {players.map((p) => (
+                <li key={p.id}>
+                  {p.name}
+                  {p.id === myId && <span className="muted"> (you)</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       <footer>
         <button type="button" className="link" onClick={onLeave}>

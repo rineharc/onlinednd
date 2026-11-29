@@ -13,6 +13,7 @@ const CLOSE_NOT_FOUND = 4004;
 export function useGame(cred: Credential): {
   state: GameState;
   moveToken: (tokenId: string, x: number, y: number) => void;
+  notify: (text: string) => void;
 } {
   const [state, dispatch] = useReducer(reduce, initialState);
   const socketRef = useRef<WebSocket | null>(null);
@@ -69,7 +70,9 @@ export function useGame(cred: Credential): {
     send(ws, { type: "move_token", tokenId, x, y, requestId });
   }, []);
 
-  return { state, moveToken };
+  const notify = useCallback((text: string) => dispatch({ type: "notice", text }), []);
+
+  return { state, moveToken, notify };
 }
 
 function send(ws: WebSocket, msg: ClientMessage): void {

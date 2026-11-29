@@ -159,3 +159,17 @@ test("editing the active map sends a new snapshot; deleting it clears the board"
   assert.equal(snap.map, null);
   assert.equal(snap.tokens.length, 0);
 });
+
+test("DM sockets receive every event; player sockets do not", async () => {
+  const ann = await ctx.join("Ann");
+  const { goblin } = await board(ann.id);
+  const a = connect(ann.token);
+  const d = connect(DM_KEY);
+  await Promise.all([a.next("snapshot"), d.next("snapshot")]);
+  await ctx.call("PATCH", `/tokens/${goblin}`, { body: { hidden: true } });
+  const ev = await d.next("event");
+  assert.equal(ev.event.type, "token_updated");
+  assert.equal(ev.event.actor.kind, "dm");
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(a.inbox.filter((m) => m.type === "event").length, 0);
+});
