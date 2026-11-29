@@ -28,11 +28,10 @@ npm test
 npm run typecheck
 ```
 
-On startup the server prints the session's **DM key**, **invite code**, a
-**player link** (`/?session=default&invite=<code>`) and a **DM view link**
-(`/?session=default&dm=<key>`). Send players the player link; they enter a
-name and join. The DM view shows hidden tokens and can drag anything. It is
-mainly for watching and debugging what the AI DM does.
+On startup the server prints the **human and AI DM keys**, the **invite
+code**, a **player link** (`/?session=default&invite=<code>`) and a **DM view
+link** (`/?session=default&dm=<key>`). Send players the player link; they
+enter a name and join. The DM view shows hidden tokens and can drag anything.
 
 ## Docker
 
@@ -42,8 +41,8 @@ docker compose logs server   # shows the DM key, invite code and links
 ```
 
 Then open the player link (http://localhost:8080/?session=default&invite=…).
-The DM key defaults to `dev-dm-key`; set `DM_KEY` in your shell or a `.env`
-file to change it. Game data is kept in the `server-data` volume
+The DM keys default to `dev-dm-key` (human) and `dev-ai-dm-key` (AI); set
+`DM_KEY` / `AI_DM_KEY` in your shell or a `.env` file to change them. Game data is kept in the `server-data` volume
 (`docker compose down -v` wipes it).
 
 | Image    | Dockerfile                  | Port | What it does                                              |
@@ -60,7 +59,7 @@ Port 3000 is also published so an AI DM on the host can call the API directly.
   updates go through an in-process event bus. Use a PersistentVolumeClaim for
   `/data` and `strategy: Recreate` so two pods never share the database.
 - The web pods are stateless and can scale freely.
-- Put `DM_KEY` in a Secret, and set `PUBLIC_URL` to the public address.
+- Put `DM_KEY` and `AI_DM_KEY` in a Secret, and set `PUBLIC_URL` to the public address.
 - Either keep nginx forwarding (point `SERVER_URL` at the server Service), or
   route `/api`, `/ws` and `/uploads` to the server in the Ingress. Raise the
   Ingress read timeout above 60 s for WebSockets and the 50 s event long-poll.
@@ -79,7 +78,8 @@ Port 3000 is also published so an AI DM on the host can call the API directly.
 | `PORT`       | `3000`        |                                                |
 | `HOST`       | `127.0.0.1`   | Use `0.0.0.0` to allow other machines to join  |
 | `DATA_DIR`   | `./data`      | SQLite database and uploaded images            |
-| `DM_KEY`     | random        | Fix the DM key instead of generating one       |
+| `DM_KEY`     | random        | Key for the "Human DM" login                   |
+| `AI_DM_KEY`  | random        | Key for the "AI DM" login                      |
 | `SESSION_ID` | `default`     | The game created on first start                |
 | `PUBLIC_URL` | from host/port| Base URL for the links in the startup banner   |
 | `WEB_DIR`    | `packages/web/dist` | Built web app served at `/`              |
@@ -92,12 +92,16 @@ Port 3000 is also published so an AI DM on the host can call the API directly.
   `size` is its footprint in cells (1 = medium, 2 = large, …).
 - **Permissions:** the DM can do anything. A player can only move tokens they
   own that are visible and on the active map. Players never see hidden tokens.
-- **Event log:** every change is recorded with who made it. The AI DM reads it
-  to learn what players did.
+- **DM logins:** a game has several named DMs, by default "AI DM" (the agent)
+  and "Human DM" (a person assisting). Both can do everything; each has its
+  own key. Random keys are generated on first start and kept in the database;
+  set `DM_KEY` / `AI_DM_KEY` to choose them.
+- **Event log:** every change is recorded with who made it (player or which
+  DM). The AI DM reads it to learn what players and the human DM did.
 
 ## Auth
 
-Send `Authorization: Bearer <credential>`, where the credential is the DM key
+Send `Authorization: Bearer <credential>`, where the credential is a DM key
 or a player's `authToken` (from joining). WebSockets take it as `?token=`.
 
 ## REST API
@@ -118,12 +122,13 @@ All paths are under `/api/sessions/:sid`.
 | POST   | `/tokens`                | DM     | `{mapId, name, x, y, size?, color?, imageUrl?, ownerPlayerId?, hidden?}`      |
 | PATCH  | `/tokens/:tid`           | DM     | Any of `name, x, y, size, color, imageUrl, ownerPlayerId, hidden`             |
 | DELETE | `/tokens/:tid`           | DM     |                                                                               |
-| GET    | `/events`                | DM     | `?since=<seq>&excludeDm=true&wait=<seconds ≤50>` → `{events, cursor}`         |
+| GET    | `/events`                | DM     | `?since=<seq>&excludeSelf=true&excludeDm=true&wait=<seconds ≤50>` → `{events, cursor}` |
 | POST   | `/uploads`               | DM     | multipart image (≤20 MB) → `{url}`, served from `/uploads/…`                 |
 
 `GET /events?wait=30` is a long poll: it returns as soon as a matching event
-exists, or an empty list after 30 seconds. With `excludeDm=true` the DM's own
-actions neither appear nor wake the request.
+exists, or an empty list after 30 seconds. `excludeSelf=true` leaves out the
+caller's own actions (so the AI isn't woken by its own moves but still sees
+the human DM's); `excludeDm=true` leaves out every DM's actions.
 
 Example:
 

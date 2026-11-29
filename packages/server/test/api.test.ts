@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { setup, type Ctx } from "./helpers.ts";
+import { AI_DM_KEY, setup, type Ctx } from "./helpers.ts";
 
 let ctx: Ctx;
 beforeEach(async () => {
@@ -144,6 +144,7 @@ test("the event log records who did what, and can leave out DM actions", async (
   const playersOnly = await ctx.call("GET", "/events?excludeDm=true");
   assert.deepEqual(playersOnly.body.events.map((e: any) => e.type), ["player_joined", "token_moved"]);
   const moved = playersOnly.body.events[1];
+  assert.deepEqual(all.body.events[1].actor.name, "Human DM");
   assert.deepEqual(moved.actor, { kind: "player", playerId: ann.id, name: "Ann" });
   assert.deepEqual(moved.from, { x: 1, y: 1 });
   assert.deepEqual(moved.to, { x: 2, y: 3 });
@@ -174,7 +175,8 @@ test("long-polling returns as soon as a player acts", async () => {
 });
 
 test("sessions are isolated", async () => {
-  const other = ctx.game.ensureSession("other", "Other", { dmKey: "other-key" });
+  const other = ctx.game.ensureSession("other", "Other");
+  ctx.game.ensureDm("other", "Human DM", "other-key");
   // The default session's DM key does not work on another session.
   const res = await ctx.app.inject({
     method: "GET",
@@ -183,4 +185,61 @@ test("sessions are isolated", async () => {
   });
   assert.equal(res.statusCode, 401);
   assert.equal(other.session.id, "other");
+});
+
+test("each DM has its own identity in the event log", async () => {
+  const human = (await ctx.call("GET", "/state")).body.you;
+  const ai = (await ctx.call("GET", "/state", { token: AI_DM_KEY })).body.you;
+  assert.equal(human.kind, "dm");
+  assert.equal(human.dm.name, "Human DM");
+  assert.equal(ai.dm.name, "AI DM");
+  assert.notEqual(human.dm.id, ai.dm.id);
+
+  await ctx.call("POST", "/maps", { body: { name: "A", gridWidth: 5, gridHeight: 5 } });
+  await ctx.call("POST", "/maps", { token: AI_DM_KEY, body: { name: "B", gridWidth: 5, gridHeight: 5 } });
+  const events = (await ctx.call("GET", "/events")).body.events;
+  assert.deepEqual(
+    events.map((e: any) => [e.actor.name, e.map.name]),
+    [["Human DM", "A"], ["AI DM", "B"]],
+  );
+  assert.equal(events[0].actor.dmId, human.dm.id);
+});
+
+test("excludeSelf hides the caller's own actions but not the other DM's", async () => {
+  const ann = await ctx.join("Ann");
+  const { tokenId } = await mapWithToken(ann.id); // done by the human DM
+  await ctx.call("PUT", `/tokens/${tokenId}/position`, { token: AI_DM_KEY, body: { x: 4, y: 4 } });
+  await ctx.call("PUT", `/tokens/${tokenId}/position`, { token: ann.token, body: { x: 5, y: 4 } });
+
+  const forAi = (await ctx.call("GET", "/events?excludeSelf=true", { token: AI_DM_KEY })).body.events;
+  assert.deepEqual(
+    forAi.map((e: any) => `${e.type}:${e.actor.name}`),
+    [
+      "player_joined:Ann",
+      "map_created:Human DM",
+      "active_map_changed:Human DM",
+      "token_added:Human DM",
+      "token_moved:Ann",
+    ],
+  );
+  const forHuman = (await ctx.call("GET", "/events?excludeSelf=true")).body.events;
+  assert.deepEqual(
+    forHuman.map((e: any) => `${e.type}:${e.actor.name}`),
+    ["player_joined:Ann", "token_moved:AI DM", "token_moved:Ann"],
+  );
+});
+
+test("a waiting AI DM is woken by the human DM but not by itself", async () => {
+  const { tokenId } = await mapWithToken(null);
+  const cursor = (await ctx.call("GET", "/events")).body.cursor;
+  const poll = ctx.call("GET", `/events?since=${cursor}&excludeSelf=true&wait=10`, { token: AI_DM_KEY });
+  setTimeout(() => {
+    void ctx.call("PUT", `/tokens/${tokenId}/position`, { token: AI_DM_KEY, body: { x: 3, y: 3 } });
+    setTimeout(() => {
+      void ctx.call("PUT", `/tokens/${tokenId}/position`, { body: { x: 4, y: 3 } });
+    }, 50);
+  }, 50);
+  const res = await poll;
+  assert.equal(res.body.events.length, 1);
+  assert.equal(res.body.events[0].actor.name, "Human DM");
 });

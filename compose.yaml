@@ -9,8 +9,9 @@ services:
       dockerfile: docker/server.Dockerfile
     image: onlinednd-server:dev
     environment:
-      # Fixed key for local use; set DM_KEY in your shell or .env to change it.
-      DM_KEY: ${DM_KEY:-dev-dm-key}
+      # Fixed keys for local use; set them in your shell or .env to change.
+      DM_KEY: ${DM_KEY:-dev-dm-key}          # human DM (web DM view)
+      AI_DM_KEY: ${AI_DM_KEY:-dev-ai-dm-key} # AI DM (Hermes)
       # Links in the startup banner point at the web container.
       PUBLIC_URL: http://localhost:8080
     volumes:
